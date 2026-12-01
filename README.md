@@ -12,6 +12,8 @@
 CrossApp/
 ├── src/
 │   ├── Cli/
+│   │   ├── appsettings.json
+│   │   ├── appsettings.Development.json
 │   │   ├── Program.cs
 │   │   ├── Notifications/
 │   │   │   ├── ConsoleSink.cs
@@ -24,6 +26,8 @@ CrossApp/
 │   │   │   ├── ICatalogStore.cs
 │   │   │   ├── ICatalogImporter.cs
 │   │   │   └── IStreamingCatalogImporter.cs
+│   │   ├── Configuration/
+│   │   │   └── AppOptions.cs
 │   │   ├── Domain/
 │   │   │   ├── Movement.cs
 │   │   │   ├── Product.cs
@@ -355,6 +359,63 @@ dotnet run --project src/Cli -- import-stream --timeout
 ```
 
 Для перевірки тайм-ауту можна тимчасово зменшити значення `CancelAfter()` у `Program.cs`. Невеликий тестовий файл може обробитися швидше, ніж спрацює тайм-аут.
+
+## Конфігурація, шляхи та JSON
+
+Для налаштування застосунку використовується `Microsoft.Extensions.Configuration`. Конфігурація завантажується з декількох джерел у такому порядку:
+
+1. `appsettings.json` - основні параметри.
+2. `appsettings.Development.json` - налаштування середовища розробки.
+3. User Secrets - локальні конфіденційні значення.
+4. Змінні середовища з префіксом `CROSSAPP_`.
+5. Аргументи командного рядка.
+
+Параметри сховища описані у класах `AppOptions` та `StorageOptions`. Повний шлях до файлу формується за допомогою `Path.Combine()` і `Path.GetFullPath()` відносно `AppContext.BaseDirectory`.
+
+### Ключі конфігурації
+
+| Ключ | Призначення |
+|---|---|
+| `EnvironmentName` | Назва середовища |
+| `Storage:DataPath` | Каталог збереження даних |
+| `Storage:FileName` | Назва JSON-файлу |
+| `Logging:MinimumLevel` | Мінімальний рівень логування |
+| `Integration:ApiKey` | Навчальний секретний ключ |
+
+### Профілі
+
+- **Development** - середовище розробки з рівнем логування `Debug`.
+- **Production** - робоче середовище з рівнем логування `Warning`.
+
+### Змінні середовища
+
+PowerShell:
+
+```powershell
+$env:CROSSAPP_DATA_PATH = "C:\CrossAppData"
+$env:CROSSAPP_Storage__DataPath = "C:\CrossAppData"
+```
+
+Bash:
+
+```bash
+CROSSAPP_DATA_PATH=/tmp/CrossAppData
+CROSSAPP_Storage__DataPath=/tmp/CrossAppData
+```
+
+Змінні середовища дозволяють перевизначати параметри без редагування конфігураційних файлів.
+
+### User Secrets
+
+Для локального збереження секретів використовується механізм .NET User Secrets:
+
+```powershell
+dotnet user-secrets init --project src/Cli
+dotnet user-secrets set "Integration:ApiKey" "local-dev-key" --project src/Cli
+dotnet user-secrets list --project src/Cli
+```
+
+Значення секретів зберігаються поза Git-репозиторієм. У програмі виводиться лише інформація про наявність ключа, без самого значення.
 
 
 ## Публікація
