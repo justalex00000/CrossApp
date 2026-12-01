@@ -380,6 +380,7 @@ dotnet run --project src/Cli -- import-stream --timeout
 | `Storage:DataPath` | Каталог збереження даних |
 | `Storage:FileName` | Назва JSON-файлу |
 | `Logging:MinimumLevel` | Мінімальний рівень логування |
+| `Warehouse:DefaultUnit` | Одиниця за замовчуванням |
 | `Integration:ApiKey` | Навчальний секретний ключ |
 
 ### Профілі
