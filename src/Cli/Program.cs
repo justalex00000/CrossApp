@@ -1,14 +1,73 @@
 ﻿using System.Diagnostics;
+using System.Reflection;
 using System.Text.Json;
 
 using Core;
 using Core.Abstractions;
+using Core.Configuration;
+using Core.Dto;
 using Core.Services;
 using Core.Storage;
 using Core.Reports;
 using Core.Domain;
 
-ICatalogStore store = StoreFactory.Create(args);
+using Microsoft.Extensions.Configuration;
+
+string environmentName =
+    Environment.GetEnvironmentVariable("CROSSAPP_ENVIRONMENT")
+    ?? "Development";
+
+string[] configurationArgs = args
+    .Where(a => a.StartsWith("--") && a.Contains('='))
+    .ToArray();
+
+IConfiguration config = new ConfigurationBuilder()
+    .SetBasePath(AppContext.BaseDirectory)
+    .AddJsonFile(
+        "appsettings.json",
+        optional: false,
+        reloadOnChange: false)
+    .AddJsonFile(
+        $"appsettings.{environmentName}.json",
+        optional: true,
+        reloadOnChange: false)
+    .AddUserSecrets(
+        Assembly.GetExecutingAssembly(),
+        optional: true)
+    .AddEnvironmentVariables(prefix: "CROSSAPP_")
+    .AddCommandLine(configurationArgs)
+    .Build();
+
+AppOptions options =
+    config.Get<AppOptions>() ?? new AppOptions();
+
+string? customDataPath =
+    Environment.GetEnvironmentVariable("CROSSAPP_DATA_PATH");
+
+var storage = new StorageOptions
+{
+    DataPath = string.IsNullOrWhiteSpace(customDataPath)
+        ? options.Storage.DataPath
+        : customDataPath,
+
+    FileName = options.Storage.FileName
+};
+
+string dataFilePath =
+    storage.ResolveFullPath(AppContext.BaseDirectory);
+
+string? apiKey = config["Integration:ApiKey"];
+
+Console.WriteLine($"Середовище: {options.EnvironmentName}");
+Console.WriteLine($"Рівень логування: {options.Logging.MinimumLevel}");
+Console.WriteLine($"Файл даних: {dataFilePath}");
+
+Console.WriteLine(
+    apiKey is null
+        ? "ApiKey: не заданий"
+        : $"ApiKey: присутній, довжина {apiKey.Length}");
+
+ICatalogStore store = StoreFactory.Create(args, dataFilePath);
 
 if (args.Contains("--cache"))
 {
@@ -170,7 +229,10 @@ switch (command)
     {
         Console.WriteLine("=== Асинхронний імпорт JSON із прогресом ===");
 
-        var dataPath = Path.GetFullPath("data/sample.json");
+        var dataPath = Path.Combine(
+            AppContext.BaseDirectory,
+            "data",
+            "sample.json");
 
         using var userCts = new CancellationTokenSource();
         using var timeoutCts = new CancellationTokenSource();
@@ -247,7 +309,10 @@ switch (command)
     {
         Console.WriteLine("=== Потоковий імпорт JSON ===");
 
-        var dataPath = Path.GetFullPath("data/sample.json");
+        var dataPath = Path.Combine(
+            AppContext.BaseDirectory,
+            "data",
+            "sample.json");
 
         using var userCts = new CancellationTokenSource();
         using var timeoutCts = new CancellationTokenSource();
@@ -308,6 +373,88 @@ switch (command)
         break;
     }
 
+    case "export":
+    {
+
+        var products = service.All()
+            .Select(product => product.ToDto())
+            .ToList();
+
+        var jsonOptions = new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            Encoder = System.Text.Encodings.Web.JavaScriptEncoder
+                .UnsafeRelaxedJsonEscaping
+        };
+
+        string json = JsonSerializer.Serialize(products, jsonOptions);
+
+        string temporaryPath = dataFilePath + ".tmp";
+
+        Directory.CreateDirectory(
+            Path.GetDirectoryName(dataFilePath)!);
+
+        File.WriteAllText(temporaryPath, json);
+
+        File.Move(temporaryPath, dataFilePath, overwrite: true);
+
+        Console.WriteLine(
+            $"Експортовано записів: {products.Count}");
+
+        Console.WriteLine($"Файл: {dataFilePath}");
+
+        break;
+    }
+
+    case "import":
+    {
+        if (!File.Exists(dataFilePath))
+        {
+            Console.WriteLine($"Файл не знайдено: {dataFilePath}");
+            break;
+        }
+
+        var jsonOptions = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true
+        };
+
+        try
+        {
+            var products =
+                JsonSerializer.Deserialize<List<ProductDto>>(
+                    File.ReadAllText(dataFilePath),
+                    jsonOptions) ?? [];
+
+            int imported = 0;
+
+            foreach (var dto in products)
+            {
+               var product = Product.FromDto(dto);
+
+               if (store.GetById(product.Id) is not null)
+                   continue;
+
+               store.Add(product);
+                imported++;
+            }
+
+           Console.WriteLine(
+            $"Імпортовано записів: {imported}");
+       }
+        catch (JsonException ex)
+        {
+            Console.WriteLine($"Помилка JSON: {ex.Message}");
+        }
+        catch (ArgumentException ex)
+        {
+            Console.WriteLine($"Некоректні дані товару: {ex.Message}");
+        }
+
+        break;
+    }
+
     default:
         Console.WriteLine("Доступні команди:");
         Console.WriteLine(
@@ -318,6 +465,7 @@ switch (command)
             "report-join | report-groupjoin | benchmark | report-deferred");
         Console.WriteLine("import-async [--timeout]");
         Console.WriteLine("import-stream [--timeout]");
+        Console.WriteLine("import | export");
         break;
 }
 

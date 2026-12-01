@@ -25,7 +25,7 @@ public static class SampleData
             Product.Create("P-015", "SKU-015", "Піна монтажна", "балон", 40),
             Product.Create("P-016", "SKU-016", "Пісок будівельний", "т", 5),
             Product.Create("P-017", "SKU-017", "Щебінь", "т", 8),
-            Product.Create("P-018", "SKU-018", "Шпаклівка", "мішок", 6)
+            Product.Create("P-018", "SKU-018", "Шпаклівка", "мішок", 16)
         ];
     }
 }

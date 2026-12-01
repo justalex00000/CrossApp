@@ -5,14 +5,17 @@ namespace Core.Storage;
 
 public static class StoreFactory
 {
-    public static ICatalogStore Create(string[] args)
+    public static ICatalogStore Create(
+        string[] args,
+        string? dataFilePath = null)
     {
         if (args.Contains("--file"))
         {
-            string path = Path.Combine(
-                AppContext.BaseDirectory,
-                "data",
-                "catalog.json");
+            string path = dataFilePath ??
+                Path.Combine(
+                    AppContext.BaseDirectory,
+                    "data",
+                    "items.json");
 
             return new FileCatalogStore(path);
         }
