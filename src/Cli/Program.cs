@@ -57,10 +57,12 @@ string dataFilePath =
     storage.ResolveFullPath(AppContext.BaseDirectory);
 
 string? apiKey = config["Integration:ApiKey"];
+string defaultUnit = config["Warehouse:DefaultUnit"] ?? "кг";
 
 Console.WriteLine($"Середовище: {options.EnvironmentName}");
 Console.WriteLine($"Рівень логування: {options.Logging.MinimumLevel}");
 Console.WriteLine($"Файл даних: {dataFilePath}");
+Console.WriteLine($"Одиниця за замовчуванням: {defaultUnit}");
 
 Console.WriteLine(
     apiKey is null
@@ -431,8 +433,8 @@ switch (command)
 
             foreach (var dto in products)
             {
-               var product = Product.FromDto(dto);
 
+               var product = Product.FromDto(dto);
                if (store.GetById(product.Id) is not null)
                    continue;
 
