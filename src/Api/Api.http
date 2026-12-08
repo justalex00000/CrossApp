@@ -1,0 +1,51 @@
+@host = http://localhost:5080
+
+### Health
+GET {{host}}/health
+
+### Список
+GET {{host}}/api/products
+
+### Низький залишок
+GET {{host}}/api/products/low-stock?threshold=20
+
+### Create (запам'ятовує id)
+# @name create
+POST {{host}}/api/products
+Content-Type: application/json
+
+{ "sku": "A-100", "name": "Цемент М400", "unit": "мішок", "quantity": 40 }
+
+### Read
+@id = {{create.response.body.$.id}}
+GET {{host}}/api/products/{{id}}
+
+### Update
+PUT {{host}}/api/products/{{id}}
+Content-Type: application/json
+
+{ "sku": "A-100", "name": "Цемент М500", "unit": "мішок", "quantity": 55 }
+
+### Update з порожньою назвою - 400
+PUT {{host}}/api/products/{{id}}
+Content-Type: application/json
+
+{ "sku": "A-100", "name": "", "unit": "мішок", "quantity": 55 }
+
+### Delete - 204
+DELETE {{host}}/api/products/{{id}}
+
+### Read після delete - 404
+GET {{host}}/api/products/{{id}}
+
+### Валідація - 400
+POST {{host}}/api/products
+Content-Type: application/json
+
+{ "sku": "", "name": "X", "unit": "", "quantity": -1 }
+
+### Кривий тип поля - 400
+POST {{host}}/api/products
+Content-Type: application/json
+
+{ "sku": "A", "name": "X", "unit": "шт", "quantity": "abc" }
