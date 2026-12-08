@@ -11,6 +11,19 @@
 ```text
 CrossApp/
 ├── src/
+│   ├── Api/
+│   │   ├── Properties/
+│   │   │   └── launchSettings.json
+│   │   ├── Contracts/
+│   │   │   └── SaveProductRequest.cs
+│   │   ├── Endpoints/
+│   │   │   └── ProductEndpoints.cs
+│   │   ├── ApiExceptionHandler.cs
+│   │   ├── Program.cs
+│   │   ├── Api.http
+│   │   ├── appsettings.json
+│   │   └── Api.csproj
+│   │
 │   ├── Cli/
 │   │   ├── appsettings.json
 │   │   ├── appsettings.Development.json
@@ -418,6 +431,87 @@ dotnet user-secrets list --project src/Cli
 
 Значення секретів зберігаються поза Git-репозиторієм. У програмі виводиться лише інформація про наявність ключа, без самого значення.
 
+## HTTP API (Minimal API)
+
+Поряд із `Cli` є друга точка входу - `src/Api`. Обидва проєкти використовують спільний `Core`, який не залежить від ASP.NET Core. Вихідний DTO - `ProductDto` (`Core/Dto`), вхідний - `SaveProductRequest` (`Api/Contracts`). Доменна сутність `Product` у JSON не віддається.
+
+### Запуск
+
+Порт зафіксовано: `http://localhost:5080` (`Properties/launchSettings.json`).
+
+```bash
+dotnet run --project src/Api --urls http://localhost:5080
+```
+
+- Scalar UI: `http://localhost:5080/scalar/v1`
+- OpenAPI-документ: `http://localhost:5080/openapi/v1.json`
+- Healthcheck: `http://localhost:5080/health`
+
+OpenAPI і Scalar увімкнені лише в середовищі `Development`. У `Production` вони недоступні (404).
+
+### Маршрути
+
+| Метод | Шлях | Тіло | Коди відповіді |
+|---|---|---|---|
+| GET | `/api/products` | — | 200 |
+| GET | `/api/products/low-stock?threshold=5` | — | 200, 400 |
+| GET | `/api/products/{id}` | — | 200, 404 |
+| POST | `/api/products` | `SaveProductRequest` | 201 (+`Location`), 400 |
+| PUT | `/api/products/{id}` | `SaveProductRequest` | 200, 400, 404 |
+| DELETE | `/api/products/{id}` | — | 204, 404 |
+
+`SaveProductRequest`: `sku` (обов'язковий, до 50 символів), `name` (обов'язкова, до 200), `unit` (обов'язкова, до 20), `quantity` (≥ 0).
+
+### Приклади curl
+
+```bash
+# створення -> 201 Created, Location: /api/products/<id>
+curl -i -X POST http://localhost:5080/api/products \
+  -H "Content-Type: application/json" \
+  -d '{"sku":"A-100","name":"Цемент М400","unit":"мішок","quantity":40}'
+
+# читання
+curl -i http://localhost:5080/api/products/<id>
+
+# заміна
+curl -i -X PUT http://localhost:5080/api/products/<id> \
+  -H "Content-Type: application/json" \
+  -d '{"sku":"A-100","name":"Цемент М500","unit":"мішок","quantity":55}'
+
+# видалення -> 204, наступний GET -> 404
+curl -i -X DELETE http://localhost:5080/api/products/<id>
+
+# помилка валідації -> 400
+curl -i -X POST http://localhost:5080/api/products \
+  -H "Content-Type: application/json" \
+  -d '{"sku":"","name":"X","unit":"","quantity":-1}'
+```
+
+Відповідь 400 має формат `ValidationProblemDetails` (RFC 9457):
+
+```json
+{
+  "title": "One or more validation errors occurred.",
+  "status": 400,
+  "errors": {
+    "Sku": ["Артикул обов'язковий, до 50 символів."],
+    "Unit": ["Одиниця виміру обов'язкова, до 20 символів."],
+    "Quantity": ["Кількість не може бути від'ємною."]
+  }
+}
+```
+
+Готові запити для VS / Rider / VS Code (REST Client) знаходяться у `src/Api/Api.http`.
+
+### Обробка помилок
+
+- `AddProblemDetails` + `UseExceptionHandler` + `ApiExceptionHandler`: клієнт ніколи не отримує stack trace чи текст внутрішнього винятку.
+- Некоректний JSON, порожнє тіло, неправильний тип поля (`"quantity":"abc"`) → 400.
+- `DomainException` → 409 Conflict; будь-яка неочікувана помилка → 500 без деталей.
+
+### Час життя сервісів у DI
+
+Сховище `ICatalogStore` зареєстроване як **Singleton**: каталог у пам'яті має існувати в єдиному екземплярі на весь час роботи застосунку, інакше дані б зникали після кожного запиту (Scoped/Transient давали б порожнє сховище на кожен запит). Оскільки запити опрацьовуються паралельно, `InMemoryCatalogStore` захищений `lock`. Сховище передається в обробники маршрутів параметром делегата (`ICatalogStore store`), а не статично. При переході на EF Core реєстрацію змінять на Scoped (`DbContext`), маршрути й формат відповідей лишаться тими самими.
 
 ## Публікація
 
