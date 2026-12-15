@@ -1,28 +1,49 @@
 using Api;
 using Api.Endpoints;
-using Core;
 using Core.Abstractions;
-using Core.Storage;
+using Infrastructure;
+using Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddOpenApi();
-builder.Services.AddProblemDetails();                      
+builder.Services.AddProblemDetails();
 builder.Services.AddExceptionHandler<ApiExceptionHandler>();
 
-builder.Services.AddSingleton<ICatalogStore>(
-    _ => new InMemoryCatalogStore(SampleData.Products()));
+var raw = builder.Configuration.GetConnectionString("AppDb") ?? "Data Source=data/app.db";
+var csb = new SqliteConnectionStringBuilder(raw);
+
+if (!Path.IsPathRooted(csb.DataSource))
+{
+    var full = Path.GetFullPath(
+        Path.Combine(builder.Environment.ContentRootPath, csb.DataSource));
+    Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+    csb.DataSource = full;
+}
+
+builder.Services.AddDbContext<AppDbContext>(o => o.UseSqlite(csb.ConnectionString));
+builder.Services.AddScoped<ICatalogStore, EfCatalogStore>();
 
 var app = builder.Build();
+
+app.Logger.LogInformation("SQLite БД: {Path}", csb.DataSource);
+
+using (var scope = app.Services.CreateScope())
+{
+    if (app.Environment.IsDevelopment()) // у Production — командою dotnet ef database update
+        scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
+}
 
 app.UseExceptionHandler();
 app.UseStatusCodePages();
 
 if (app.Environment.IsDevelopment())
 {
-    app.MapOpenApi();           
-    app.MapScalarApiReference(); 
+    app.MapOpenApi();
+    app.MapScalarApiReference();
 }
 
 app.MapGet("/health", () => Results.Ok(new { status = "ok" }));

@@ -10,8 +10,8 @@ public sealed record SaveProductRequest(
     {
         var found = new Dictionary<string, string[]>();
 
-        if (string.IsNullOrWhiteSpace(Sku) || Sku.Length > 50)
-            found[nameof(Sku)] = ["Артикул обов'язковий, до 50 символів."];
+        if (string.IsNullOrWhiteSpace(Sku) || Sku.Length > 32)
+            found[nameof(Sku)] = ["Артикул обов'язковий, до 32 символів."];
 
         if (string.IsNullOrWhiteSpace(Name) || Name.Length > 200)
             found[nameof(Name)] = ["Назва обов'язкова, до 200 символів."];

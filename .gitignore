@@ -484,3 +484,8 @@ $RECYCLE.BIN/
 *.swp
 
 /coverage-report
+
+# SQLite
+*.db
+*.db-shm
+*.db-wal
