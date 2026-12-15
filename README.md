@@ -77,7 +77,14 @@ CrossApp/
 │   │   ├── DomainException.cs
 │   │   ├── SampleData.cs
 │   │   └── Core.csproj
-│   │
+│   ├── Infrastructure/
+│   │   ├── Persistence/
+│   │   │   ├── AppDbContext.cs
+│   │   │   ├── ProductRow.cs
+│   │   │   └── BatchRow.cs
+│   │   ├── Migrations/
+│   │   ├── EfCatalogStore.cs
+│   │   └── Infrastructure.csproj
 │   └── tests/Core.Tests
 │       ├── CatalogServiceTests.cs
 │       ├── ReportServiceTests.cs
@@ -456,11 +463,11 @@ OpenAPI і Scalar увімкнені лише в середовищі `Developme
 | GET | `/api/products` | — | 200 |
 | GET | `/api/products/low-stock?threshold=5` | — | 200, 400 |
 | GET | `/api/products/{id}` | — | 200, 404 |
-| POST | `/api/products` | `SaveProductRequest` | 201 (+`Location`), 400 |
-| PUT | `/api/products/{id}` | `SaveProductRequest` | 200, 400, 404 |
+| POST | `/api/products` | `SaveProductRequest` | 201 (+`Location`), 400, 409 |
+| PUT | `/api/products/{id}` | `SaveProductRequest` | 200, 400, 404, 409 |
 | DELETE | `/api/products/{id}` | — | 204, 404 |
 
-`SaveProductRequest`: `sku` (обов'язковий, до 50 символів), `name` (обов'язкова, до 200), `unit` (обов'язкова, до 20), `quantity` (≥ 0).
+`SaveProductRequest`: `sku` (обов'язковий, до 32 символів), `name` (обов'язкова, до 200), `unit` (обов'язкова, до 20), `quantity` (≥ 0).
 
 ### Приклади curl
 
@@ -494,7 +501,7 @@ curl -i -X POST http://localhost:5080/api/products \
   "title": "One or more validation errors occurred.",
   "status": 400,
   "errors": {
-    "Sku": ["Артикул обов'язковий, до 50 символів."],
+    "Sku": ["Артикул обов'язковий, до 32 символів."],
     "Unit": ["Одиниця виміру обов'язкова, до 20 символів."],
     "Quantity": ["Кількість не може бути від'ємною."]
   }
@@ -511,7 +518,91 @@ curl -i -X POST http://localhost:5080/api/products \
 
 ### Час життя сервісів у DI
 
-Сховище `ICatalogStore` зареєстроване як **Singleton**: каталог у пам'яті має існувати в єдиному екземплярі на весь час роботи застосунку, інакше дані б зникали після кожного запиту (Scoped/Transient давали б порожнє сховище на кожен запит). Оскільки запити опрацьовуються паралельно, `InMemoryCatalogStore` захищений `lock`. Сховище передається в обробники маршрутів параметром делегата (`ICatalogStore store`), а не статично. При переході на EF Core реєстрацію змінять на Scoped (`DbContext`), маршрути й формат відповідей лишаться тими самими.
+`AppDbContext` і `EfCatalogStore` зареєстровані як Scoped: кожен HTTP-запит отримує власний екземпляр контексту. `DbContext` не є потокобезпечним, тому спільний Singleton під паралельними запитами призводить до помилки «A second operation was started on this context». Сховище передається в обробники маршрутів параметром делегата (`ICatalogStore store`).
+
+## База даних (EF Core + SQLite)
+
+Дані зберігаються у файлі SQLite, який однаково працює у Windows, Linux і macOS. Окремий сервер БД не потрібен.
+
+### Шари та залежності
+
+```text
+Api  ──>  Infrastructure  ──>  Core
+ └────────────────────────────>
+```
+
+- `Core` містить доменну модель та інтерфейс `ICatalogStore` і не залежить від EF Core.
+- `Infrastructure` залежить від `Core` та EF Core: моделі зберігання `ProductRow` і `BatchRow`, `AppDbContext`, `EfCatalogStore` і міграції.
+- `Api` залежить від `Core` та `Infrastructure` і реєструє `EfCatalogStore` у `Program.cs`.
+
+Маршрути, DTO та формат JSON не змінилися. `ProductRow` ↔ `Product` перетворюється через `Product.Create`, тому інваріанти домену діють і для даних з БД.
+
+### Схема
+
+| Таблиця | Поля |
+|---|---|
+| `Products` | `Id` (PK, до 32), `Sku` (унікальний, до 32), `Name` (до 200), `Unit` (до 20), `Quantity` |
+| `Batches` | `Id` (PK, autoincrement), `ProductId` (FK → `Products.Id`, каскадне видалення), `Amount`, `ReceivedAt` |
+
+Зв'язок 1:N: один товар має багато партій (`Batches`). `Quantity` - поточний залишок, `Batches` - журнал надходжень.
+
+### Конфігурація
+
+Рядок підключення задається ключем `ConnectionStrings:AppDb` у `src/Api/appsettings.json`:
+
+```json
+"ConnectionStrings": { "AppDb": "Data Source=data/app.db" }
+```
+
+Відносний шлях перетворюється на абсолютний від `ContentRootPath`, каталог створюється автоматично. Повний шлях виводиться в лог під час запуску (`SQLite БД: ...`). Значення можна перевизначити змінною середовища:
+
+```bash
+ConnectionStrings__AppDb="Data Source=/tmp/app.db"
+```
+
+### Міграції
+
+Один раз встановіть інструмент: `dotnet tool install --global dotnet-ef --version "10.*"`.
+
+```bash
+# створити міграцію
+dotnet ef migrations add <Назва> --project src/Infrastructure --startup-project src/Api
+
+# застосувати міграції до БД
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+
+# переглянути міграції та SQL-скрипт
+dotnet ef migrations list --project src/Infrastructure --startup-project src/Api
+dotnet ef migrations script --project src/Infrastructure --startup-project src/Api
+```
+
+У середовищі `Development` міграції також застосовуються автоматично під час старту Api (`Database.Migrate()`). У `Production` схему оновлюють командою `dotnet ef database update`.
+
+Файли міграцій та знімок моделі зберігаються в Git. Файл БД (`*.db`, `*.db-shm`, `*.db-wal`) додано до `.gitignore`, бо його можна відтворити з міграцій.
+
+### Як скинути БД
+
+Зупиніть Api, видаліть файл `app.db` (і `app.db-shm`, `app.db-wal`, якщо вони є) та застосуйте міграції заново:
+
+```bash
+dotnet ef database update --project src/Infrastructure --startup-project src/Api
+```
+
+Альтернатива: `dotnet ef database drop --project src/Infrastructure --startup-project src/Api`.
+
+### Перегляд даних
+
+```bash
+sqlite3 <шлях до app.db> ".tables"
+sqlite3 <шлях до app.db> "SELECT * FROM Products;"
+```
+
+Також можна відкрити файл у DB Browser for SQLite.
+
+### Помилки
+
+- `409 Conflict` - товар з таким артикулом уже існує (унікальний індекс `Sku`).
+- `no such table: Products` - міграцію не застосовано або застосовано до іншого файлу БД; перевірте шлях у логу запуску.
 
 ## Публікація
 
@@ -547,4 +638,5 @@ dotnet publish src/Cli -c Release -r win-x64 --self-contained true -p:PublishTri
 - Windows 11 x64
 - Cli — .NET 10.0
 - Core — .NET 8.0 та .NET 10.0
+- Infrastructure — .NET 10.0, EF Core 10 + SQLite
 - Мова програмування — C#
