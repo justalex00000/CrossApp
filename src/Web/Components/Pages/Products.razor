@@ -1,0 +1,81 @@
+@page "/products"
+@rendermode InteractiveServer
+@inject ProductsApiClient Api
+
+<PageTitle>Товари</PageTitle>
+
+<h1>Товари</h1>
+
+<p>
+    <a class="btn btn-primary" href="/products/new">Додати</a>
+    <button class="btn btn-outline-secondary" @onclick="LoadAsync" disabled="@loading">Оновити</button>
+</p>
+
+@if (error is not null)
+{
+    <div class="alert alert-danger">@error</div>
+}
+else if (items is null)
+{
+    <p><em>Завантаження…</em></p>
+}
+else if (items.Count == 0)
+{
+    <p>Записів ще немає.</p>
+}
+else
+{
+    <table class="table table-hover">
+        <thead>
+            <tr>
+                <th>Артикул</th>
+                <th>Назва</th>
+                <th>К-сть</th>
+                <th>Од.</th>
+                <th></th>
+            </tr>
+        </thead>
+        <tbody>
+            @foreach (var item in items)
+            {
+                <tr class="@(item.Quantity <= LowStockThreshold ? "table-warning" : null)">
+                    <td>@item.Sku</td>
+                    <td>@item.Name</td>
+                    <td>@item.Quantity</td>
+                    <td>@item.Unit</td>
+                    <td><a class="btn btn-sm btn-outline-primary" href="/products/@item.Id">Редагувати</a></td>
+                </tr>
+            }
+        </tbody>
+    </table>
+}
+
+@code {
+    private const int LowStockThreshold = 5;
+
+    private List<ProductModel>? items;
+    private string? error;
+    private bool loading;
+
+    protected override Task OnInitializedAsync() => LoadAsync();
+
+    private async Task LoadAsync()
+    {
+        loading = true;
+        error = null;
+        items = null;
+
+        try
+        {
+            items = await Api.ListAsync();
+        }
+        catch (HttpRequestException ex)
+        {
+            error = ProductsApiClient.Describe(ex);
+        }
+        finally
+        {
+            loading = false;
+        }
+    }
+}
