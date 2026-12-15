@@ -85,6 +85,19 @@ CrossApp/
 │   │   ├── Migrations/
 │   │   ├── EfCatalogStore.cs
 │   │   └── Infrastructure.csproj
+│   ├── Web/
+│   │   ├── Components/
+│   │   │   └── Pages/
+│   │   │       ├── Products.razor
+│   │   │       └── ProductEdit.razor
+│   │   ├── Contracts/
+│   │   │   ├── ProductModel.cs
+│   │   │   └── ApiResult.cs
+│   │   ├── Services/
+│   │   │   └── ProductsApiClient.cs
+│   │   ├── Program.cs
+│   │   ├── appsettings.json
+│   │   └── Web.csproj
 │   └── tests/Core.Tests
 │       ├── CatalogServiceTests.cs
 │       ├── ReportServiceTests.cs
@@ -603,6 +616,60 @@ sqlite3 <шлях до app.db> "SELECT * FROM Products;"
 
 - `409 Conflict` - товар з таким артикулом уже існує (унікальний індекс `Sku`).
 - `no such table: Products` - міграцію не застосовано або застосовано до іншого файлу БД; перевірте шлях у логу запуску.
+
+## Web-клієнт (Blazor)
+
+`src/Web` - другий клієнт того самого Api (поряд із `Cli`). Web не посилається на Core та Infrastructure і не містить рядка підключення до БД: він знає лише базову адресу Api, HTTP-маршрути та структуру JSON. Сервер лишається єдиним джерелом даних і місцем бізнес-правил; клієнтська валідація (`DataAnnotations`) - лише зручність для користувача.
+
+### Режим Blazor і де виконується код
+
+Обрано Blazor Web App з режимом Interactive Server (`@rendermode InteractiveServer` на сторінках). C#-код компонентів виконується на сервері Web; браузер отримує оновлення інтерфейсу через SignalR. Тому `HttpClient` викликає Api з сервера Web (server-to-server), і браузерний механізм CORS до цих викликів не застосовується.
+
+### Запуск (два процеси)
+
+```bash
+# Термінал 1 — Api
+dotnet run --project src/Api --urls http://localhost:5080
+
+# Термінал 2 — Web
+dotnet run --project src/Web --urls http://localhost:5090
+```
+
+| Застосунок | Порт | Адреса |
+|---|---|---|
+| Api | 5080 | `http://localhost:5080` (Scalar: `/scalar/v1`) |
+| Web | 5090 | `http://localhost:5090/products` |
+
+Спочатку запускайте Api, інакше список покаже «Api недоступний».
+
+### Ключі конфігурації
+
+| Файл | Ключ | Призначення |
+|---|---|---|
+| `src/Web/appsettings.json` | `Api:BaseUrl` | Базова адреса Api (`http://localhost:5080`) |
+| `src/Api/appsettings.json` | `Cors:WebOrigin` | Origin, якому дозволено браузерні запити (`http://localhost:5090`) |
+
+Значення можна перевизначити змінними середовища: `Api__BaseUrl`, `Cors__WebOrigin`. Адреси Api немає в `.razor`-файлах: клієнт реєструється через `AddHttpClient<ProductsApiClient>` з адресою з конфігурації.
+
+### Сторінки та виклики Api
+
+| Сторінка | Маршрут UI | Виклик Api | Коди відповіді |
+|---|---|---|---|
+| Список товарів | `/products` | `GET /api/products` | 200 |
+| Створення | `/products/new` | `POST /api/products` | 201, 400, 409 |
+| Редагування (завантаження) | `/products/{id}` | `GET /api/products/{id}` | 200, 404 |
+| Редагування (збереження) | `/products/{id}` | `PUT /api/products/{id}` | 200, 400, 404, 409 |
+
+### Обробка помилок у UI
+
+- **Api недоступний** - повідомлення «Api недоступний. Перевірте, чи запущено src/Api.».
+- **404** - «Запис не знайдено - можливо, його вже видалили.».
+- **400** - словник `errors` з відповіді `ValidationProblem` показується біля відповідних полів форми.
+- **409** - загальне повідомлення з `detail` (наприклад, дубльований артикул).
+
+### CORS
+
+У Api налаштовано політику CORS з origin з `Cors:WebOrigin` (`UseCors("web")` до маршрутів). Вона потрібна, якщо Api викликатиме браузерний клієнт з іншого origin (наприклад, Blazor WebAssembly): без політики браузер блокує відповідь. Для Interactive Server, де запит робить сервер Web, вона не потрібна. CORS не замінює автентифікацію та перевірку вхідних даних.
 
 ## Публікація
 
